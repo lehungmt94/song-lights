@@ -161,7 +161,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
     if not str(cfg["lrclib"].get("user_agent") or "").strip():
         raise ConfigError(
             "LRCLIB yêu cầu `lrclib.user_agent` gồm tên app, phiên bản và link dự án hoặc email, "
-            'ví dụ: "SongLights v1.0 (https://github.com/<ban>/song-lights)".'
+            'ví dụ: "SongLights v1.0 (https://github.com/lehungmt94/song-lights)".'
         )
 
     cfg["lights"] = normalize_lights(cfg.get("lights"))
