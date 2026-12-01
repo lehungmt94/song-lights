@@ -44,7 +44,7 @@ curl -fsSL https://ollama.com/install.sh | sh
 ollama pull qwen3:0.6b
 
 # 2. Tải mã nguồn
-git clone https://github.com/<ban>/song-lights.git
+git clone https://github.com/lehungmt94/song-lights.git
 cd song-lights
 
 # 3. Thư viện Python
@@ -100,7 +100,7 @@ homepod:
 lrclib:
   base_url: "https://lrclib.net"
   # BẮT BUỘC: tên app + phiên bản + link dự án hoặc email
-  user_agent: "SongLights v1.0 (https://github.com/<ban>/song-lights)"
+  user_agent: "SongLights v1.0 (https://github.com/lehungmt94/song-lights)"
   retry_missing_hours: 24       # bài chưa có lời: thử lấy lại sau 24 giờ
 
 ollama:
@@ -163,7 +163,33 @@ Lần đầu nên chạy thử với `--once --dry-run` để kiểm tra HomePod
 python3 song_lights.py --once --dry-run
 ```
 
-Ví dụ kết quả:
+### Thử nhanh với một bài hát (không cần HomePod)
+
+`try_song.py` nhận tên bài, tự tìm lời trên LRCLIB, hỏi Qwen3 rồi in kết quả dạng JSON. Script không điều khiển đèn.
+
+```bash
+python3 try_song.py                              # nhập tên bài liên tục, Enter để thoát
+python3 try_song.py "Someone Like You" -a Adele  # chạy một bài rồi thoát
+python3 try_song.py "Happy" --no-lyrics          # bỏ qua lời, chỉ đoán theo tên bài
+```
+
+```json
+{
+  "title": "Someone Like You",
+  "artist": "Adele",
+  "lyrics_found": true,
+  "lyrics_source": "get",
+  "lyrics_chars": 1789,
+  "instrumental": false,
+  "mood": "buồn, chia tay",
+  "colors": ["#1E3A8A", "#6B46C1", "#93C5FD"],
+  "seconds": {"lrclib": 0.8, "ollama": 6.3}
+}
+```
+
+Nếu có `config.yaml`, script dùng các mục `lrclib` và `ollama` trong đó. Không có file thì script dùng giá trị mặc định.
+
+### Ví dụ kết quả của `song_lights.py`
 
 ```
 [09:30:00] Đang phát: Nơi này có anh — Sơn Tùng M-TP
@@ -216,7 +242,7 @@ GET /api/search?track_name=<tên bài>&artist_name=<ca sĩ>
 - Màu đoán theo tên bài (vì thiếu lời) chỉ được giữ `retry_missing_hours` giờ. Theo tài liệu, LRCLIB có thể tự tìm lời cho bài còn thiếu ở chế độ nền, nên lần sau có thể đã có lời.
 
 **Gọi API cho đúng quy định:**
-- **Luôn gửi `User-Agent`** gồm tên app, phiên bản và link dự án hoặc email, ví dụ `SongLights v1.0 (https://github.com/<ban>/song-lights)`. Đây là yêu cầu bắt buộc của LRCLIB.
+- **Luôn gửi `User-Agent`** gồm tên app, phiên bản và link dự án hoặc email, ví dụ `SongLights v1.0 (https://github.com/lehungmt94/song-lights)`. Đây là yêu cầu bắt buộc của LRCLIB.
 - Gọi lần lượt từng request, không gọi song song. Với tối đa 2 request mỗi 3 phút, chương trình nằm rất xa giới hạn khoảng 90 request/phút dành cho client có `User-Agent`.
 - Khi gặp **`429 RateLimitExceeded`** hoặc **`503 ServerOverloaded`**, chờ đúng số giây trong header `Retry-After`, cộng thêm một khoảng ngẫu nhiên (tới 30%), rồi mới thử lại. Bỏ qua `Retry-After` có thể bị chặn tạm thời.
 - Kiểm tra mã HTTP và `Content-Type` trước khi đọc JSON. Lỗi do sai tham số và lỗi bị chặn ở tầng mạng có thể trả về văn bản thường, không phải JSON.
@@ -291,6 +317,7 @@ journalctl -u song-lights -f     # xem log
 ```
 song-lights/
 ├── song_lights.py            # chương trình chính
+├── try_song.py               # thử nhanh: tên bài -> JSON màu
 ├── config.example.yaml       # cấu hình mẫu, chép thành config.yaml
 ├── config.yaml               # cấu hình thật (không đưa lên git)
 ├── requirements.txt

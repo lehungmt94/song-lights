@@ -9,7 +9,7 @@ homepod:
 lrclib:
   base_url: "https://lrclib.net"
   # BẮT BUỘC: tên app + phiên bản + link dự án hoặc email
-  user_agent: "SongLights v1.0 (https://github.com/<ban>/song-lights)"
+  user_agent: "SongLights v1.0 (https://github.com/lehungmt94/song-lights)"
   retry_missing_hours: 24       # bài chưa có lời: thử lấy lại sau 24 giờ
 
 ollama:
