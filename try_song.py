@@ -36,6 +36,7 @@ def load_settings(path: str | Path) -> dict[str, Any]:
         "ollama": copy.deepcopy(sl.DEFAULT_CONFIG["ollama"]),
     }
     path = Path(path)
+    palettes = None
     if path.exists():
         with path.open(encoding="utf-8") as f:
             user_cfg = yaml.safe_load(f) or {}
@@ -43,6 +44,8 @@ def load_settings(path: str | Path) -> dict[str, Any]:
             for section in ("lrclib", "ollama"):
                 if isinstance(user_cfg.get(section), dict):
                     cfg[section].update(user_cfg[section])
+            palettes = user_cfg.get("palettes")
+    cfg["palettes"] = sl.build_palettes(palettes)
     if not str(cfg["lrclib"].get("user_agent") or "").strip():
         cfg["lrclib"]["user_agent"] = DEFAULT_USER_AGENT
     return cfg
@@ -62,7 +65,7 @@ def analyze(
     lrclib_seconds = time.monotonic() - started
 
     started = time.monotonic()
-    mood, colors = picker.pick(song, lyrics.lyrics, lyrics.instrumental)
+    choice = picker.pick(song, lyrics.lyrics, lyrics.instrumental)
     ollama_seconds = time.monotonic() - started
 
     return {
@@ -72,8 +75,9 @@ def analyze(
         "lyrics_source": lyrics.source or None,  # "get", "search" hoặc null
         "lyrics_chars": len(lyrics.lyrics) if lyrics.lyrics else 0,
         "instrumental": lyrics.instrumental,
-        "mood": mood,
-        "colors": colors,
+        "mood": choice.mood,
+        "category": choice.category,
+        "colors": choice.colors,
         "seconds": {"lrclib": round(lrclib_seconds, 1), "ollama": round(ollama_seconds, 1)},
     }
 
@@ -113,9 +117,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
 
-    cfg = load_settings(args.config)
+    try:
+        cfg = load_settings(args.config)
+    except sl.ConfigError as exc:
+        print(f"Lỗi cấu hình: {exc}", file=sys.stderr)
+        return 2
     lrclib = None if args.no_lyrics else sl.LrclibClient(cfg["lrclib"])
-    picker = sl.ColorPicker(cfg["ollama"])
+    picker = sl.ColorPicker(cfg["ollama"], palettes=cfg["palettes"])
     ollama_url, model = cfg["ollama"]["url"], cfg["ollama"]["model"]
 
     if args.title:

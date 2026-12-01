@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
+import hashlib
 import json
 import logging
 import os
@@ -63,6 +64,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "client_id": "song-lights",
     },
     "lights": [],
+    "palettes": {},  # tuỳ chọn: thay bảng màu của từng nhóm cảm xúc
     "cache_file": "song_colors_cache.json",
 }
 
@@ -165,6 +167,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
         )
 
     cfg["lights"] = normalize_lights(cfg.get("lights"))
+    cfg["palettes"] = build_palettes(cfg.get("palettes"))
     return cfg
 
 
@@ -398,42 +401,111 @@ class LrclibClient:
 HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 FALLBACK_COLORS = ["#FFB347", "#FF6F61", "#6A5ACD"]
 
+# Model nhỏ (0.6B) tự nghĩ mã màu rất kém: nó hay chép nguyên màu trong ví dụ.
+# Vì vậy model chỉ chọn NHÓM CẢM XÚC; màu lấy từ bảng màu dưới đây.
+# Mỗi nhóm có vài bộ 3 màu, bài nào dùng bộ nào được chọn cố định theo tên bài,
+# nên hai bài cùng nhóm vẫn có thể ra màu khác nhau.
+MOOD_CATEGORIES: dict[str, dict[str, Any]] = {
+    "buon": {
+        "desc": "buồn, chia tay, cô đơn, tiếc nuối, đau lòng",
+        "palettes": [
+            ["#1E3A8A", "#4C1D95", "#60A5FA"],
+            ["#0F172A", "#3730A3", "#7DD3FC"],
+            ["#312E81", "#6B21A8", "#93C5FD"],
+        ],
+    },
+    "lang_man": {
+        "desc": "yêu đương, lãng mạn, ngọt ngào, nhớ nhung người yêu",
+        "palettes": [
+            ["#FF69B4", "#FFB6C1", "#C026D3"],
+            ["#E11D48", "#F9A8D4", "#A855F7"],
+            ["#FB7185", "#FDE68A", "#DB2777"],
+        ],
+    },
+    "vui_tuoi": {
+        "desc": "vui vẻ, sôi động, nhảy múa, hạnh phúc, tiệc tùng",
+        "palettes": [
+            ["#FFD700", "#FF8C00", "#FF69B4"],
+            ["#FACC15", "#22D3EE", "#F472B6"],
+            ["#F97316", "#FDE047", "#A3E635"],
+        ],
+    },
+    "hy_vong": {
+        "desc": "hy vọng, tự do, tuổi trẻ, ước mơ, tươi sáng, rực rỡ",
+        "palettes": [
+            ["#38BDF8", "#FACC15", "#34D399"],
+            ["#0EA5E9", "#FB923C", "#A7F3D0"],
+            ["#22D3EE", "#FDE047", "#F472B6"],
+        ],
+    },
+    "nhe_nhang": {
+        "desc": "nhẹ nhàng, thư giãn, bình yên, êm đềm",
+        "palettes": [
+            ["#86EFAC", "#5EEAD4", "#FEF3C7"],
+            ["#A7F3D0", "#BAE6FD", "#FDE68A"],
+            ["#99F6E4", "#D9F99D", "#E0F2FE"],
+        ],
+    },
+    "hoai_niem": {
+        "desc": "hoài niệm, kỷ niệm, quê hương, mùa thu, giao mùa",
+        "palettes": [
+            ["#D97706", "#B45309", "#FDE68A"],
+            ["#C2410C", "#FCD34D", "#A16207"],
+            ["#92400E", "#F59E0B", "#FEF3C7"],
+        ],
+    },
+    "manh_me": {
+        "desc": "mạnh mẽ, rock, giận dữ, quyết tâm, chiến đấu",
+        "palettes": [
+            ["#DC2626", "#EA580C", "#FFFFFF"],
+            ["#B91C1C", "#F59E0B", "#F8FAFC"],
+            ["#991B1B", "#F97316", "#FDE047"],
+        ],
+    },
+    "huyen_ao": {
+        "desc": "huyền ảo, mơ màng, bí ẩn, đêm khuya",
+        "palettes": [
+            ["#7C3AED", "#0EA5E9", "#EC4899"],
+            ["#4C1D95", "#06B6D4", "#A78BFA"],
+            ["#581C87", "#2563EB", "#F0ABFC"],
+        ],
+    },
+    "le_hoi": {
+        "desc": "Giáng sinh, Tết, lễ hội, mừng năm mới",
+        "palettes": [
+            ["#DC2626", "#16A34A", "#FACC15"],
+            ["#B91C1C", "#FDE047", "#F59E0B"],
+            ["#E11D48", "#22C55E", "#FFFFFF"],
+        ],
+    },
+}
+DEFAULT_CATEGORY = "nhe_nhang"
+
 COLOR_SCHEMA = {
     "type": "object",
     "properties": {
         "mood": {"type": "string"},
-        "colors": {
-            "type": "array",
-            "items": {"type": "string"},
-            "minItems": NUM_COLORS,
-            "maxItems": NUM_COLORS,
-        },
+        "category": {"type": "string", "enum": list(MOOD_CATEGORIES)},
     },
-    "required": ["mood", "colors"],
+    "required": ["mood", "category"],
 }
 
-SYSTEM_PROMPT = """Bạn chọn màu đèn theo cảm xúc của bài hát.
-Trả về JSON: {"mood": "<cảm xúc ngắn gọn, tiếng Việt>", "colors": ["#RRGGBB", "#RRGGBB", "#RRGGBB"]}
-Quy tắc màu:
-- buồn, chia tay, cô đơn: xanh dương đậm, tím, xanh lam nhạt
-- vui, sôi động, nhảy: vàng, cam, hồng
-- lãng mạn, yêu đương: hồng, đỏ nhạt, tím hồng
-- mạnh mẽ, rock, giận dữ: đỏ, cam đậm, trắng
-- nhẹ nhàng, thư giãn: xanh lá nhạt, xanh ngọc, vàng kem
-- Giáng sinh, lễ hội: đỏ, xanh lá, vàng
-Nếu có lời bài hát, hãy dựa vào ý nghĩa của lời (nhất là điệp khúc) chứ không chỉ dựa vào tên bài.
-Chỉ trả JSON, không giải thích."""
+SYSTEM_PROMPT = (
+    "Bạn phân loại cảm xúc của bài hát để chọn màu đèn.\n"
+    "Đọc tên bài và lời bài hát (nhất là điệp khúc), rồi trả về JSON:\n"
+    '{"mood": "<mô tả cảm xúc ngắn gọn, tiếng Việt>", "category": "<một mã nhóm bên dưới>"}\n'
+    "Các nhóm:\n"
+    + "\n".join(f"- {code}: {info['desc']}" for code, info in MOOD_CATEGORIES.items())
+    + "\nChọn nhóm khớp nhất với ý nghĩa của lời bài hát, không chỉ dựa vào tên bài."
+    "\nChỉ trả JSON, không giải thích."
+)
 
-FEW_SHOT = [
-    (
-        "Bài hát: Happy - Pharrell Williams\nGợi ý: vui tươi, sôi động",
-        '{"mood": "vui tươi", "colors": ["#FFD700", "#FF8C00", "#FF69B4"]}',
-    ),
-    (
-        "Bài hát: Someone Like You - Adele\nGợi ý: buồn, chia tay",
-        '{"mood": "buồn, chia tay", "colors": ["#1E3A8A", "#6B46C1", "#93C5FD"]}',
-    ),
-]
+
+@dataclass(frozen=True)
+class ColorChoice:
+    mood: str
+    category: str
+    colors: list[str]
 
 
 def sanitize_colors(colors: Any) -> list[str]:
@@ -453,6 +525,49 @@ def sanitize_colors(colors: Any) -> list[str]:
     return valid[:NUM_COLORS]
 
 
+def build_palettes(overrides: Any = None) -> dict[str, list[list[str]]]:
+    """Bảng màu mặc định, thay bằng mục `palettes` trong config nếu có."""
+    palettes = {code: [list(p) for p in info["palettes"]] for code, info in MOOD_CATEGORIES.items()}
+    if not overrides:
+        return palettes
+    if not isinstance(overrides, dict):
+        raise ConfigError("`palettes` phải là bảng: mã nhóm -> danh sách các bộ 3 màu.")
+    for code, palette_list in overrides.items():
+        if code not in MOOD_CATEGORIES:
+            raise ConfigError(
+                f"palettes: không có nhóm '{code}'. Các nhóm: {', '.join(MOOD_CATEGORIES)}."
+            )
+        if not isinstance(palette_list, list) or not palette_list:
+            raise ConfigError(f"palettes.{code} phải là danh sách có ít nhất một bộ 3 màu.")
+        cleaned = []
+        for palette in palette_list:
+            if (
+                not isinstance(palette, list)
+                or len(palette) != NUM_COLORS
+                or not all(isinstance(c, str) and HEX_RE.match(c.strip()) for c in palette)
+            ):
+                raise ConfigError(f"palettes.{code}: mỗi bộ phải có đúng 3 mã dạng \"#RRGGBB\".")
+            cleaned.append([c.strip().upper() for c in palette])
+        palettes[code] = cleaned
+    return palettes
+
+
+def choose_palette(category: str, song_key: str, palettes: dict[str, list[list[str]]]) -> list[str]:
+    """Chọn một bộ màu của nhóm, cố định theo bài (cùng bài luôn ra cùng màu)."""
+    options = palettes.get(category) or palettes[DEFAULT_CATEGORY]
+    index = int(hashlib.md5(song_key.encode("utf-8")).hexdigest(), 16) % len(options)
+    return list(options[index])
+
+
+def guess_category(text: str) -> Optional[str]:
+    """Đoán nhóm từ chữ mô tả cảm xúc, dùng khi model trả về nhóm không hợp lệ."""
+    text = (text or "").casefold()
+    for code, info in MOOD_CATEGORIES.items():
+        if any(word.strip().casefold() in text for word in info["desc"].split(",")):
+            return code
+    return None
+
+
 def build_messages(
     song: NowPlaying, lyrics: Optional[str], instrumental: bool, max_chars: int
 ) -> list[dict[str, str]]:
@@ -466,24 +581,28 @@ def build_messages(
     else:
         text += "\n(Không có lời. Hãy đoán cảm xúc theo tên bài và ca sĩ.)"
     text += " /no_think"
-
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    for question, answer in FEW_SHOT:
-        messages.append({"role": "user", "content": question})
-        messages.append({"role": "assistant", "content": answer})
-    messages.append({"role": "user", "content": text})
-    return messages
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": text},
+    ]
 
 
 class ColorPicker:
-    def __init__(self, cfg: dict[str, Any], session: Optional[requests.Session] = None):
+    def __init__(
+        self,
+        cfg: dict[str, Any],
+        session: Optional[requests.Session] = None,
+        palettes: Optional[dict[str, list[list[str]]]] = None,
+    ):
         self.cfg = cfg
         self.url = str(cfg["url"]).rstrip("/") + "/api/chat"
         self.session = session or requests.Session()
+        self.palettes = palettes or build_palettes()
 
-    def pick(
-        self, song: NowPlaying, lyrics: Optional[str], instrumental: bool = False
-    ) -> tuple[str, list[str]]:
+    def colors_for(self, category: str, song: NowPlaying) -> list[str]:
+        return choose_palette(category, song.key, self.palettes)
+
+    def pick(self, song: NowPlaying, lyrics: Optional[str], instrumental: bool = False) -> ColorChoice:
         payload = {
             "model": self.cfg["model"],
             "messages": build_messages(song, lyrics, instrumental, int(self.cfg["max_lyrics_chars"])),
@@ -502,12 +621,18 @@ class ColorPicker:
         try:
             data = json.loads(content)
         except ValueError:
-            log.warning("Model trả về không phải JSON, dùng màu dự phòng: %r", content[:200])
+            log.warning("Model trả về không phải JSON: %r", content[:200])
             data = {}
         if not isinstance(data, dict):
             data = {}
+
         mood = str(data.get("mood") or "không rõ").strip()[:60]
-        return mood, sanitize_colors(data.get("colors"))
+        category = data.get("category")
+        if category not in MOOD_CATEGORIES:
+            guessed = guess_category(mood) or DEFAULT_CATEGORY
+            log.warning("Model trả nhóm không hợp lệ (%r), dùng nhóm '%s'.", category, guessed)
+            category = guessed
+        return ColorChoice(mood=mood, category=category, colors=self.colors_for(category, song))
 
 
 # ---------------------------------------------------------------------------
@@ -522,6 +647,8 @@ class ColorCache:
     - Màu đoán theo tên bài (vì chưa có lời) chỉ giữ `retry_hours` giờ,
       vì LRCLIB có thể bổ sung lời sau.
     """
+
+    VERSION = 2
 
     def __init__(self, path: str | Path, retry_hours: float, now: Callable[[], float] = time.time):
         self.path = Path(path)
@@ -544,16 +671,22 @@ class ColorCache:
         entry = self.data.get(key)
         if not isinstance(entry, dict):
             return None
+        # Cache kiểu cũ (lưu thẳng mã màu) bị bỏ qua để phân tích lại theo nhóm cảm xúc.
+        if entry.get("v") != self.VERSION or entry.get("category") not in MOOD_CATEGORIES:
+            return None
         if entry.get("from_lyrics") or entry.get("instrumental"):
             return entry
         if self._now() - float(entry.get("created", 0)) < self.retry_seconds:
             return entry
         return None
 
-    def put(self, key: str, mood: str, colors: list[str], from_lyrics: bool, instrumental: bool) -> None:
+    def put(self, key: str, mood: str, category: str, from_lyrics: bool, instrumental: bool) -> None:
+        # Chỉ lưu nhóm cảm xúc; màu tính lại từ bảng màu mỗi lần,
+        # nên sửa `palettes` trong config là có hiệu lực ngay.
         self.data[key] = {
+            "v": self.VERSION,
             "mood": mood,
-            "colors": colors,
+            "category": category,
             "from_lyrics": from_lyrics,
             "instrumental": instrumental,
             "created": self._now(),
@@ -651,7 +784,7 @@ class SongLights:
         self.cfg = cfg
         self.homepod = HomePod(cfg["homepod"])
         self.lrclib = LrclibClient(cfg["lrclib"])
-        self.picker = ColorPicker(cfg["ollama"])
+        self.picker = ColorPicker(cfg["ollama"], palettes=cfg.get("palettes"))
         self.cache = ColorCache(cfg["cache_file"], cfg["lrclib"]["retry_missing_hours"])
         self.lights = LightController(cfg["mqtt"], dry_run=dry_run)
         self.refresh_pending = refresh
@@ -660,7 +793,8 @@ class SongLights:
     async def process(self, song: NowPlaying, force_refresh: bool = False) -> None:
         entry = None if force_refresh else self.cache.get(song.key)
         if entry:
-            mood, colors = entry["mood"], sanitize_colors(entry.get("colors"))
+            category = entry["category"]
+            choice = ColorChoice(entry["mood"], category, self.picker.colors_for(category, song))
             log.info("(lấy từ cache)")
         else:
             result = await asyncio.to_thread(self.lrclib.fetch, song)
@@ -670,14 +804,16 @@ class SongLights:
                 log.info("Bài nhạc không lời, đoán theo tên bài.")
             else:
                 log.info("Không tìm thấy lời, đoán theo tên bài.")
-            mood, colors = await asyncio.to_thread(
+            choice = await asyncio.to_thread(
                 self.picker.pick, song, result.lyrics, result.instrumental
             )
-            self.cache.put(song.key, mood, colors, bool(result.lyrics), result.instrumental)
+            self.cache.put(
+                song.key, choice.mood, choice.category, bool(result.lyrics), result.instrumental
+            )
 
-        log.info("Cảm xúc: %s", mood)
-        log.info("Màu: %s", " ".join(colors))
-        await asyncio.to_thread(self.lights.apply, self.cfg["lights"], colors)
+        log.info("Cảm xúc: %s (nhóm %s)", choice.mood, choice.category)
+        log.info("Màu: %s", " ".join(choice.colors))
+        await asyncio.to_thread(self.lights.apply, self.cfg["lights"], choice.colors)
 
     async def tick(self) -> None:
         song = await self.homepod.now_playing()

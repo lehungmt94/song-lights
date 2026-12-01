@@ -129,6 +129,11 @@ lights:
     brightness: 150
     transition: 2
 
+# (tùy chọn) đổi bảng màu của từng nhóm cảm xúc, xem mục "Chọn màu" bên dưới
+# palettes:
+#   buon:
+#     - ["#000080", "#4B0082", "#87CEEB"]
+
 cache_file: "song_colors_cache.json"
 ```
 
@@ -182,7 +187,8 @@ python3 try_song.py "Happy" --no-lyrics          # bỏ qua lời, chỉ đoán 
   "lyrics_chars": 1789,
   "instrumental": false,
   "mood": "buồn, chia tay",
-  "colors": ["#1E3A8A", "#6B46C1", "#93C5FD"],
+  "category": "buon",
+  "colors": ["#1E3A8A", "#4C1D95", "#60A5FA"],
   "seconds": {"lrclib": 0.8, "ollama": 6.3}
 }
 ```
@@ -238,8 +244,8 @@ GET /api/search?track_name=<tên bài>&artist_name=<ca sĩ>
 - Nếu `instrumental: true` thì bài không có lời (`plainLyrics` là `null`). Khi đó, hoặc khi không tìm thấy lời, model chỉ đoán theo tên bài và ca sĩ.
 
 **Cache và thử lại:**
-- Màu chọn từ lời bài hát được lưu vĩnh viễn trong cache.
-- Màu đoán theo tên bài (vì thiếu lời) chỉ được giữ `retry_missing_hours` giờ. Theo tài liệu, LRCLIB có thể tự tìm lời cho bài còn thiếu ở chế độ nền, nên lần sau có thể đã có lời.
+- Kết quả phân tích từ lời bài hát được lưu vĩnh viễn trong cache.
+- Kết quả đoán theo tên bài (vì thiếu lời) chỉ được giữ `retry_missing_hours` giờ. Theo tài liệu, LRCLIB có thể tự tìm lời cho bài còn thiếu ở chế độ nền, nên lần sau có thể đã có lời.
 
 **Gọi API cho đúng quy định:**
 - **Luôn gửi `User-Agent`** gồm tên app, phiên bản và link dự án hoặc email, ví dụ `SongLights v1.0 (https://github.com/lehungmt94/song-lights)`. Đây là yêu cầu bắt buộc của LRCLIB.
@@ -248,15 +254,41 @@ GET /api/search?track_name=<tên bài>&artist_name=<ca sĩ>
 - Kiểm tra mã HTTP và `Content-Type` trước khi đọc JSON. Lỗi do sai tham số và lỗi bị chặn ở tầng mạng có thể trả về văn bản thường, không phải JSON.
 - Đăng ký ứng dụng (`Lrclib-App-Id` / `Lrclib-Api-Key`) không bắt buộc. Dùng ẩn danh là đủ cho dự án này.
 
-### 3. Chọn màu (Qwen3-0.6B)
-- Gửi tên bài, ca sĩ và lời bài hát tới Ollama, kèm một bảng quy tắc từ cảm xúc sang màu và vài ví dụ mẫu.
-- Dùng `format` (JSON schema) để ép model trả về đúng dạng:
-  ```json
-  { "mood": "lãng mạn", "colors": ["#FF69B4", "#FFB6C1", "#9370DB"] }
-  ```
+### 3. Chọn màu (Qwen3-0.6B + bảng màu)
+Model 0,6B nhận ra cảm xúc khá tốt nhưng tự nghĩ mã màu rất kém: nó hay chép nguyên mã màu trong ví dụ, nên bài nào cũng ra cùng 3 màu. Vì vậy việc chọn màu được chia làm hai bước:
+
+1. **Model chỉ chọn nhóm cảm xúc.** Tên bài, ca sĩ và lời bài hát được gửi tới Ollama. `format` (JSON schema có `enum`) ép model trả về một trong 9 nhóm:
+   ```json
+   { "mood": "thênh thang, tự do", "category": "hy_vong" }
+   ```
+2. **Code lấy màu từ bảng màu của nhóm đó.** Mỗi nhóm có 3 bộ màu. Bộ nào được dùng thì chọn cố định theo tên bài, nên cùng một bài luôn ra cùng màu, còn hai bài khác nhau trong cùng nhóm thường ra màu khác nhau.
+
+| Nhóm | Cảm xúc | Tông màu |
+|---|---|---|
+| `buon` | buồn, chia tay, cô đơn | xanh dương đậm, tím, xanh nhạt |
+| `lang_man` | yêu đương, lãng mạn | hồng, đỏ hồng, tím hồng |
+| `vui_tuoi` | vui, sôi động, hạnh phúc | vàng, cam, hồng |
+| `hy_vong` | hy vọng, tự do, tuổi trẻ, rực rỡ | xanh trời, vàng, xanh ngọc |
+| `nhe_nhang` | nhẹ nhàng, thư giãn, bình yên | xanh mint, xanh ngọc, vàng kem |
+| `hoai_niem` | hoài niệm, kỷ niệm, giao mùa | hổ phách, cam đất, vàng nhạt |
+| `manh_me` | mạnh mẽ, rock, giận dữ | đỏ, cam đậm, trắng |
+| `huyen_ao` | huyền ảo, mơ màng, đêm | tím, xanh lam, hồng tím |
+| `le_hoi` | Giáng sinh, Tết, lễ hội | đỏ, xanh lá, vàng |
+
 - Tắt chế độ suy luận (`think: false`) để trả lời nhanh hơn.
-- Mã màu không hợp lệ được thay bằng màu dự phòng.
-- Kết quả được lưu vào `cache_file`. Lần sau gặp lại bài đó thì có màu ngay, không gọi model.
+- Nếu model trả về nhóm không hợp lệ, chương trình đoán nhóm từ chữ trong `mood`. Đoán không ra thì dùng `nhe_nhang`.
+- Cache chỉ lưu **nhóm cảm xúc**, không lưu mã màu, nên sửa bảng màu là có hiệu lực ngay cả với bài đã có trong cache. Cache kiểu cũ (lưu thẳng mã màu) được bỏ qua và phân tích lại.
+
+**Đổi bảng màu:** thêm mục `palettes` vào `config.yaml`. Nhóm nào không khai báo thì giữ bảng mặc định. Mỗi bộ phải có đúng 3 mã `#RRGGBB`, ứng với đèn 1, 2, 3:
+
+```yaml
+palettes:
+  buon:
+    - ["#000080", "#4B0082", "#87CEEB"]
+    - ["#191970", "#483D8B", "#B0C4DE"]
+  le_hoi:
+    - ["#FF0000", "#00A651", "#FFD700"]
+```
 
 ### 4. Điều khiển đèn (Zigbee2MQTT)
 Với mỗi đèn có `friendly_name`, chương trình publish lên topic `zigbee2mqtt/<friendly_name>/set`:
@@ -305,7 +337,7 @@ journalctl -u song-lights -f     # xem log
 | Không có lời bài hát | Bài chưa có trên LRCLIB (hay gặp với V-pop ít phổ biến); chương trình sẽ thử lại sau `retry_missing_hours`; có thể tự đóng góp lời qua [LRCGET](https://github.com/tranxuanthang/lrcget) |
 | Tìm ra lời của bài khác | Bản trên LRCLIB có thời lượng lệch nhiều hơn ±2 giây nên `/api/get` không khớp và chương trình phải dùng `/api/search`; chạy `--refresh` để phân tích lại, hoặc xoá mục của bài đó trong `song_colors_cache.json` |
 | Log báo `429` hoặc `503` | Server LRCLIB đang giới hạn hoặc quá tải; chương trình tự chờ theo `Retry-After`. Nếu lỗi lặp lại thường xuyên, kiểm tra xem có tiến trình nào khác trên Pi cũng đang gọi LRCLIB không |
-| Màu không hợp bài | Chạy `--refresh` để phân tích lại; chỉnh bảng quy tắc màu (`SYSTEM_PROMPT` trong `song_lights.py`); giảm `temperature` |
+| Màu không hợp bài | Chạy `--refresh` để phân tích lại; sửa `palettes` trong `config.yaml` (tông màu) hoặc mô tả nhóm trong `MOOD_CATEGORIES` của `song_lights.py` (cách phân nhóm); giảm `temperature` |
 | `không kết nối được MQTT broker` | Kiểm tra Mosquitto đang chạy (`systemctl status mosquitto`), `mqtt.host`, `mqtt.port`, tài khoản MQTT |
 | Model trả lời chậm | Kiểm tra `think: false`; giảm `max_lyrics_chars`; gắn tản nhiệt cho Pi |
 | Đèn không đổi màu | Kiểm tra `friendly_name` và `base_topic`; thử publish tay: `mosquitto_pub -t zigbee2mqtt/den_phong_khach/set -m '{"color":{"hex":"#FF0000"}}'` |

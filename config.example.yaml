@@ -38,4 +38,10 @@ lights:
     brightness: 150
     transition: 2
 
+# (tùy chọn) đổi bảng màu của từng nhóm cảm xúc. Nhóm không khai báo giữ màu mặc định.
+# Các nhóm: buon, lang_man, vui_tuoi, hy_vong, nhe_nhang, hoai_niem, manh_me, huyen_ao, le_hoi
+# palettes:
+#   buon:
+#     - ["#000080", "#4B0082", "#87CEEB"]
+
 cache_file: "song_colors_cache.json"

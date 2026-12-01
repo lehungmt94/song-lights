@@ -204,8 +204,8 @@ def test_cache_keeps_lyrics_results_and_expires_guesses(tmp_path):
     clock = [1000.0]
     path = tmp_path / "cache.json"
     cache = sl.ColorCache(path, retry_hours=24, now=lambda: clock[0])
-    cache.put("a|x", "buồn", ["#111111"] * 3, from_lyrics=True, instrumental=False)
-    cache.put("b|y", "đoán", ["#222222"] * 3, from_lyrics=False, instrumental=False)
+    cache.put("a|x", "buồn", "buon", from_lyrics=True, instrumental=False)
+    cache.put("b|y", "đoán", "vui_tuoi", from_lyrics=False, instrumental=False)
 
     clock[0] += 23 * 3600
     assert cache.get("b|y") is not None
@@ -214,8 +214,16 @@ def test_cache_keeps_lyrics_results_and_expires_guesses(tmp_path):
     assert cache.get("a|x")["mood"] == "buồn"
 
     reloaded = sl.ColorCache(path, retry_hours=24, now=lambda: clock[0])
-    assert reloaded.get("a|x")["colors"] == ["#111111"] * 3
-    assert json.loads(path.read_text(encoding="utf-8"))["a|x"]["from_lyrics"] is True
+    assert reloaded.get("a|x")["category"] == "buon"
+    saved = json.loads(path.read_text(encoding="utf-8"))["a|x"]
+    assert saved["from_lyrics"] is True and "colors" not in saved
+
+
+def test_cache_ignores_old_format(tmp_path):
+    path = tmp_path / "cache.json"
+    old = {"a|x": {"mood": "vui", "colors": ["#FFD700", "#FF8C00", "#FF69B4"], "from_lyrics": True}}
+    path.write_text(json.dumps(old), encoding="utf-8")
+    assert sl.ColorCache(path, 24).get("a|x") is None
 
 
 def test_cache_survives_corrupt_file(tmp_path):
@@ -248,7 +256,7 @@ def test_tick_processes_new_song_once(tmp_path, monkeypatch):
 
     calls = []
     monkeypatch.setattr(app.lrclib, "fetch", lambda s: sl.LyricsResult("lời", source="get"))
-    monkeypatch.setattr(app.picker, "pick", lambda s, l, i: calls.append(s) or ("vui", ["#FFD700"] * 3))
+    monkeypatch.setattr(app.picker, "pick", lambda s, l, i: calls.append(s) or sl.ColorChoice("vui", "vui_tuoi", ["#FFD700"] * 3))
 
     async def run():
         await app.tick()  # bài mới -> xử lý
@@ -258,3 +266,109 @@ def test_tick_processes_new_song_once(tmp_path, monkeypatch):
     asyncio.run(run())
     assert calls == [song]
     assert app.cache.get(song.key)["from_lyrics"] is True
+
+
+# --- nhóm cảm xúc & bảng màu ------------------------------------------------------
+
+class FakeOllamaSession:
+    def __init__(self, content):
+        self.content = content
+        self.payloads = []
+
+    def post(self, url, json=None, timeout=None):
+        self.payloads.append(json)
+        content = self.content
+
+        class Resp:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"message": {"content": content}}
+
+        return Resp()
+
+
+OLLAMA_CFG = dict(sl.DEFAULT_CONFIG["ollama"])
+
+
+def test_every_category_has_valid_palettes():
+    assert sl.DEFAULT_CATEGORY in sl.MOOD_CATEGORIES
+    for code, info in sl.MOOD_CATEGORIES.items():
+        assert info["palettes"], code
+        for palette in info["palettes"]:
+            assert len(palette) == 3 and all(sl.HEX_RE.match(c) for c in palette), code
+
+
+def test_choose_palette_is_stable_and_varies_between_songs():
+    palettes = sl.build_palettes()
+    first = sl.choose_palette("lang_man", "khuc giao mua|", palettes)
+    assert first == sl.choose_palette("lang_man", "khuc giao mua|", palettes)
+    picks = {tuple(sl.choose_palette("lang_man", f"bai {i}|", palettes)) for i in range(30)}
+    assert len(picks) > 1  # nhiều bài cùng nhóm không bị ra cùng một bộ màu
+    assert all(list(p) in palettes["lang_man"] for p in picks)
+
+
+def test_picker_uses_category_from_model():
+    session = FakeOllamaSession('{"mood": "thênh thang, tự do", "category": "hy_vong"}')
+    picker = sl.ColorPicker(OLLAMA_CFG, session=session)
+    song = sl.NowPlaying("Đi giữa trời rực rỡ")
+    choice = picker.pick(song, "lời", False)
+    assert choice.category == "hy_vong" and choice.mood == "thênh thang, tự do"
+    assert choice.colors in sl.MOOD_CATEGORIES["hy_vong"]["palettes"]
+    fmt = session.payloads[0]["format"]
+    assert fmt["properties"]["category"]["enum"] == list(sl.MOOD_CATEGORIES)
+    assert "colors" not in fmt["properties"]
+    assert session.payloads[0]["think"] is False
+    assert len(session.payloads[0]["messages"]) == 2  # không còn ví dụ mẫu để model chép
+
+
+def test_picker_guesses_category_when_invalid():
+    picker = sl.ColorPicker(OLLAMA_CFG, session=FakeOllamaSession('{"mood": "buồn, chia tay", "category": "xyz"}'))
+    assert picker.pick(sl.NowPlaying("A"), None).category == "buon"
+    picker = sl.ColorPicker(OLLAMA_CFG, session=FakeOllamaSession("không phải json"))
+    assert picker.pick(sl.NowPlaying("A"), None).category == sl.DEFAULT_CATEGORY
+
+
+def test_system_prompt_lists_all_categories():
+    for code in sl.MOOD_CATEGORIES:
+        assert f"- {code}:" in sl.SYSTEM_PROMPT
+
+
+def test_palette_override_from_config(tmp_path):
+    path = write_cfg(tmp_path, """
+homepod: {name: HP}
+lrclib: {user_agent: "X v1 (a@b.c)"}
+palettes:
+  buon:
+    - ["#000080", "#4b0082", "#87ceeb"]
+""")
+    cfg = sl.load_config(path)
+    assert cfg["palettes"]["buon"] == [["#000080".upper(), "#4B0082", "#87CEEB"]]
+    assert cfg["palettes"]["vui_tuoi"] == sl.MOOD_CATEGORIES["vui_tuoi"]["palettes"]
+
+
+def test_palette_override_errors():
+    with pytest.raises(sl.ConfigError):
+        sl.build_palettes({"khong_co": [["#000000", "#000000", "#000000"]]})
+    with pytest.raises(sl.ConfigError):
+        sl.build_palettes({"buon": [["#000000", "#000000"]]})
+    with pytest.raises(sl.ConfigError):
+        sl.build_palettes({"buon": [["xanh", "#000000", "#000000"]]})
+
+
+def test_cached_category_uses_current_palette(tmp_path):
+    import asyncio
+
+    cfg = sl.load_config(Path(__file__).resolve().parent.parent / "config.example.yaml")
+    cfg["cache_file"] = str(tmp_path / "cache.json")
+    custom = [["#010101", "#020202", "#030303"]]
+    cfg["palettes"] = sl.build_palettes({"buon": custom})
+    app = sl.SongLights(cfg, dry_run=True)
+    song = sl.NowPlaying("Bài buồn", "Ca sĩ")
+    app.cache.put(song.key, "buồn", "buon", True, False)
+    applied = []
+    app.lights.apply = lambda slots, colors: applied.append(colors)
+    app.picker.pick = lambda *a: pytest.fail("không được gọi model khi đã có cache")
+    asyncio.run(app.process(song))
+    assert applied == [custom[0]]

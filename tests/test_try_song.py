@@ -26,7 +26,7 @@ class FakePicker:
 
     def pick(self, song, lyrics, instrumental=False):
         self.calls.append((song, lyrics, instrumental))
-        return "buồn", ["#1E3A8A", "#6B46C1", "#93C5FD"]
+        return sl.ColorChoice("buồn", "buon", ["#1E3A8A", "#6B46C1", "#93C5FD"])
 
 
 def test_analyze_with_lyrics():
@@ -38,6 +38,7 @@ def test_analyze_with_lyrics():
     assert result["lyrics_found"] is True and result["lyrics_source"] == "get"
     assert result["lyrics_chars"] == len("lời bài hát")
     assert result["colors"] == ["#1E3A8A", "#6B46C1", "#93C5FD"]
+    assert result["category"] == "buon"
     json.dumps(result, ensure_ascii=False)  # in được ra JSON
 
 
@@ -64,3 +65,10 @@ def test_load_settings_defaults_and_override(tmp_path):
 def test_example_config_is_accepted():
     cfg = try_song.load_settings(ROOT / "config.example.yaml")
     assert cfg["lrclib"]["user_agent"].startswith("SongLights")
+
+
+def test_load_settings_reads_palettes(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text('palettes: {buon: [["#000001", "#000002", "#000003"]]}\n', encoding="utf-8")
+    cfg = try_song.load_settings(path)
+    assert cfg["palettes"]["buon"] == [["#000001", "#000002", "#000003"]]
