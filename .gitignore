@@ -1,0 +1,12 @@
+# Cấu hình thật (có thể chứa mật khẩu MQTT)
+config.yaml
+
+# Cache màu
+song_colors_cache.json
+.cache-*.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/

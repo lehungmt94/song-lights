@@ -1,0 +1,41 @@
+# Chép file này thành config.yaml rồi chỉnh sửa:
+#   cp config.example.yaml config.yaml
+
+homepod:
+  name: "HomePod Phòng khách"   # tên hiển thị trong `atvremote scan`
+  id: ""                        # (tùy chọn) Identifier; nếu có thì ưu tiên dùng id
+  poll_interval: 180            # số giây giữa 2 lần kiểm tra (mặc định 3 phút)
+
+lrclib:
+  base_url: "https://lrclib.net"
+  # BẮT BUỘC: tên app + phiên bản + link dự án hoặc email
+  user_agent: "SongLights v1.0 (https://github.com/<ban>/song-lights)"
+  retry_missing_hours: 24       # bài chưa có lời: thử lấy lại sau 24 giờ
+
+ollama:
+  url: "http://localhost:11434"
+  model: "qwen3:0.6b"
+  num_ctx: 4096                 # đủ chỗ cho lời bài hát dài
+  max_lyrics_chars: 3000        # lời dài hơn sẽ bị cắt
+  temperature: 0.3
+  keep_alive: "10m"             # giữ model trong RAM giữa các lần kiểm tra
+
+mqtt:
+  host: "localhost"
+  port: 1883
+  username: ""
+  password: ""
+  base_topic: "zigbee2mqtt"     # trùng với base_topic trong Zigbee2MQTT
+
+# 3 vị trí đèn ứng với 3 màu (màu 1, màu 2, màu 3).
+# Để friendly_name trống ("") thì màu đó bị BỎ QUA.
+lights:
+  - friendly_name: "den_phong_khach"   # nhận màu 1
+    brightness: 200                    # 0–254
+    transition: 2                      # số giây chuyển màu
+  - friendly_name: ""                  # trống → bỏ qua màu 2
+  - friendly_name: "den_ban_lam_viec"  # nhận màu 3
+    brightness: 150
+    transition: 2
+
+cache_file: "song_colors_cache.json"
